@@ -95,7 +95,7 @@ fn screenshot_name(name: &str) -> Result<&str, CoreError> {
 }
 
 /// Open a direct child directory without following links. Absent is `None`.
-fn child_directory(parent: &Dir, name: &str) -> Result<Option<Dir>, CoreError> {
+pub(super) fn child_directory(parent: &Dir, name: &str) -> Result<Option<Dir>, CoreError> {
     match parent.symlink_metadata(name) {
         Ok(metadata) if metadata.file_type().is_symlink() || !metadata.is_dir() => Err(invalid()),
         Ok(_) => parent.open_dir_nofollow(name).map(Some).map_err(io),

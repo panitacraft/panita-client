@@ -266,6 +266,7 @@ impl VerificationCache {
                 .ok_or_else(invalid)?;
             let key = format!("pack/{}", file.path);
             let Some(before) = game.stamp(&file.path)? else {
+                super::install::mismatch("pack", &format!("{} state=missing", file.path));
                 return Ok(false);
             };
             if self.entries.get(&key).is_some_and(|receipt| {
@@ -281,7 +282,16 @@ impl VerificationCache {
             {
                 self.hashed += 1;
             }
-            if game.compare(&file.path, &expected, cancel)? != Content::Matches {
+            let content = game.compare(&file.path, &expected, cancel)?;
+            if content != Content::Matches {
+                super::install::mismatch(
+                    "pack",
+                    &format!(
+                        "{} state={}",
+                        file.path,
+                        super::install::content_state(content)
+                    ),
+                );
                 return Ok(false);
             }
             // Never attach an old hash result to metadata changed during the read.

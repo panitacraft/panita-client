@@ -166,7 +166,16 @@ pub fn verify_files(
         .filter(|file| file.ownership == Ownership::Content)
     {
         cancel.check()?;
-        if game.compare(&file.path, &expected_for(file), cancel)? != Content::Matches {
+        let content = game.compare(&file.path, &expected_for(file), cancel)?;
+        if content != Content::Matches {
+            crate::minecraft::install::mismatch(
+                "pack",
+                &format!(
+                    "{} state={}",
+                    file.path,
+                    crate::minecraft::install::content_state(content)
+                ),
+            );
             return Err(CoreError::new(ErrorCode::ArtifactMismatch));
         }
     }
