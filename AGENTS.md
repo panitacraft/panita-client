@@ -18,6 +18,21 @@ Panita Client is an unofficial, plug-and-play Minecraft launcher for friends. It
 - Write code, identifiers, comments, API documentation, developer logs, commit messages, and repository documentation in English.
 - Write player-facing text in Spanish, including launcher screens, notifications, and user-facing errors. Translate technical errors at the presentation boundary.
 - Use icons where useful without overloading the interface. Do not rely on icons or color alone to convey errors or status.
+- Notifications are toasts, never inline text (owner rule, 2026-11-29). Every notification
+  of an outcome, error, warning or confirmation, such as a failed installation, a failed
+  command, a completed operation or a skipped action, is shown as a toast through the shared
+  transient notice, whenever that is possible and fits the interface. Do not add paragraphs,
+  banners or alert blocks to a page for these. A toast holds one sentence; when a list or a
+  decision sits behind it, add a "Ver detalles" action that opens a modal (§5.3). Errors stay
+  on screen longer than confirmations, and a toast with an action stays until dismissed or
+  replaced. Announce each outcome once per operation. Inline text is acceptable only when a
+  toast cannot do the job: a state that lasts and cannot be announced as an event (for
+  example the window-close block), controls that need the text beside them (a confirmation
+  with its own buttons), and the result of an action inside an open dialog, which stays in
+  that dialog. Text that is part of the content, such as a label or a field's own validation
+  hint, is not a notification. Existing inline notifications outside the instance controls
+  are converted as each screen is next changed. Verified by component tests; the toast
+  region is shared, so one toast replaces the previous one.
 
 ### Communication with the project owner
 
