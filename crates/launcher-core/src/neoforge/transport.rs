@@ -103,9 +103,12 @@ impl Transport {
         let url = self.endpoint.as_deref().unwrap_or(url);
         let mut response = tokio::select! {
             _ = cancel.cancelled() => return Err(CoreError::new(ErrorCode::OperationCancelled)),
-            response = self.client.get(url).send() => response.map_err(|_| CoreError::new(ErrorCode::NetworkUnavailable))?,
+            response = self.client.get(url).send() => response.map_err(|error| {
+                crate::minecraft::download::interrupted(url, &error)
+            })?,
         };
         if response.status() != reqwest::StatusCode::OK {
+            crate::network_log::download_status(url, response.status().as_u16());
             return Err(CoreError::new(ErrorCode::ServiceUnavailable));
         }
         if response
@@ -120,7 +123,9 @@ impl Transport {
         loop {
             let chunk = tokio::select! {
                 _ = cancel.cancelled() => return Err(CoreError::new(ErrorCode::OperationCancelled)),
-                chunk = response.chunk() => chunk.map_err(|_| CoreError::new(ErrorCode::NetworkUnavailable))?,
+                chunk = response.chunk() => chunk.map_err(|error| {
+                    crate::minecraft::download::interrupted(url, &error)
+                })?,
             };
             let Some(chunk) = chunk else {
                 break;
