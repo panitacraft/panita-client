@@ -949,6 +949,16 @@ and individual measurements are evidence, not product guarantees.
   list are local operations that need no Panita session or connectivity;
   downloading the remaining files still needs the §4.5 gate. Install optional
   client files automatically for now.
+- Optional mods (owner decision, 2026-11-29). A file whose manifest `env.client` is
+  `optional` is recorded in `installed.json` schema 5 with `optional: true` (written
+  only when true; a record without it reads as required, and older builds reject the
+  key and must not operate on that data). The marker applies to content files only.
+  A player who deletes such a file has made a choice: the Play check and the full
+  audit accept its absence, an update does not bring it back while the new pack still
+  marks it optional, and Repair restores it and records the marker on installations
+  made before it existed. A present optional file must still match its recorded bytes.
+  A required file, or an optional file the new pack makes required, is restored as
+  before. Verified by tests; unvalidated in a real launch on Windows and Ubuntu x64 (§6).
 - Modpack updates are mandatory (owner decision, 2026-10-27): a newer published
   pack version replaces Play with Update until applied, except during a catalog or
   network outage, with the warning described in Annex A. This supersedes the

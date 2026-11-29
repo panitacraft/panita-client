@@ -223,6 +223,22 @@ async fn a_pack_installs_content_defaults_and_publishes_schema_five() {
     assert_eq!(state(&world), Some(InstallationState::Installed));
     let game = GameDir::open(&world.root.join("minecraft")).unwrap_or_else(|_| panic!("game"));
     assert!(verify_files(&game, pack_state, &Cancellation::default()).is_ok());
+    // Only the mod the manifest marks optional is recorded as optional.
+    let marked: Vec<&str> = pack_state
+        .files
+        .iter()
+        .filter(|file| file.optional)
+        .map(|file| file.path.as_str())
+        .collect();
+    assert_eq!(marked, ["mods/b.jar"]);
+    assert_eq!(on_disk.matches("\"optional\"").count(), 1);
+    // Deleting it is the player's choice; deleting a required mod is damage.
+    let mods = world.root.join("minecraft/mods");
+    assert!(std::fs::remove_file(mods.join("b.jar")).is_ok());
+    assert!(verify_files(&game, pack_state, &Cancellation::default()).is_ok());
+    assert!(std::fs::remove_file(mods.join("a.jar")).is_ok());
+    assert!(verify_files(&game, pack_state, &Cancellation::default()).is_err());
+    assert!(std::fs::write(mods.join("a.jar"), &a).is_ok());
     // A second instance pass reuses the cache; nothing is downloaded again.
     let before = server.requests().len();
     let again = world_copy(&world);

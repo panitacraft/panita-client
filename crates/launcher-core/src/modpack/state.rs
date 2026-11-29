@@ -42,6 +42,12 @@ pub struct ManagedFile {
     pub size: u64,
     /// Hash at last successful publication; never updated merely by observing edits.
     pub baseline: Option<Hashes>,
+    /// The pack marked this client file optional. A player who deletes it has made a
+    /// choice: Play does not fail on its absence and an update does not bring it back,
+    /// while Repair restores it. Written only when true, so a record without it reads
+    /// as required; older builds reject the key and must not operate on that data.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub optional: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -132,6 +138,7 @@ impl PackState {
                 baseline.validate().at_path(&file.path)?;
             }
             if file.size > MAX_FILE_BYTES
+                || (file.optional && file.ownership != Ownership::Content)
                 || paths.insert(path_key(&file.path), file).is_some()
                 || (file.ownership == Ownership::Content
                     && file.baseline.as_ref() != Some(&file.desired))

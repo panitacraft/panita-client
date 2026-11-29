@@ -154,7 +154,8 @@ fn rollback(game: &GameDir, created: &[Created], cancel: &Cancellation) -> Resul
     Ok(())
 }
 
-/// Every managed content file must exist with its exact bytes.
+/// Every managed content file must exist with its exact bytes. An optional file the
+/// player deleted is a choice, not damage; one that is present must still match.
 pub fn verify_files(
     game: &GameDir,
     pack: &PackState,
@@ -167,6 +168,9 @@ pub fn verify_files(
     {
         cancel.check()?;
         let content = game.compare(&file.path, &expected_for(file), cancel)?;
+        if file.optional && content == Content::Absent {
+            continue;
+        }
         if content != Content::Matches {
             crate::minecraft::install::mismatch(
                 "pack",
@@ -238,6 +242,8 @@ pub(crate) struct Item {
     url: String,
     origin: Origin,
     fallbacks: Vec<(String, Origin)>,
+    /// The pack marks this client file optional (`env.client`).
+    optional: bool,
     /// What the player fetches by hand if the CDN reports the file withdrawn.
     withdrawn: Option<PendingFile>,
 }
@@ -293,6 +299,7 @@ impl Plan {
                 url: file.url.clone().ok_or_else(invalid)?,
                 origin: file.source.clone(),
                 fallbacks: Vec::new(),
+                optional: file.env.client == Environment::Optional,
                 withdrawn: (file.source == Origin::Curseforge)
                     .then(|| PendingFile::from_manifest(file, PendingReason::Withdrawn))
                     .transpose()?,
@@ -382,6 +389,7 @@ impl Plan {
                 url,
                 origin,
                 fallbacks: sources.collect(),
+                optional: file.env.client == Environment::Optional,
                 withdrawn: None,
             });
         }
@@ -619,6 +627,7 @@ pub(crate) async fn publish_plan(request: PlanPublish<'_>) -> Result<Outcome, Co
                 desired: file.hashes.clone(),
                 size: file.size,
                 baseline: Some(file.hashes.clone()),
+                optional: file.optional,
             })
             .collect();
         let mut consumed = history.clone();
@@ -1095,6 +1104,7 @@ pub fn refresh_pending(
                 desired: desired.clone(),
                 size: file.size,
                 baseline: Some(desired),
+                optional: false,
             });
             changed = true;
         } else {
