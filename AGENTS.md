@@ -819,7 +819,23 @@ and individual measurements are evidence, not product guarantees.
   Minecraft services and the Panita API with a fixed service and route label,
   status or failure class and elapsed time (never URLs, bodies or headers; frequent
   activation polls log only failures), and a line whenever connectivity changes
-  between reachable and unreachable. Redact home paths, URL
+  between reachable and unreachable. Owner request, 2026-11-29, for diagnosing
+  blocked networks and incomplete instances: a failed download writes one line with
+  the host of an already allowlisted URL (never a path, query or credential), the
+  transport kind, a fixed cause (`dns`, `tls_certificate`, `tls`, `access_denied`,
+  `refused`, `reset`, `timeout`, `unreachable`, `unknown`) and the operating system
+  error number, and an unexpected download status is logged the same way, with at
+  most five lines per host per process and one notice after that; a refused Windows
+  protocol registration writes a fixed reason, the registry error code and, for
+  another handler, whether its target still exists; the Play check writes its start,
+  the catalog answer, the result with the error code and detail, and its duration,
+  names the first file and state (`missing`, `changed`) that fails an installation,
+  native, loader or pack check, and, after a passing check of a pack instance, lists
+  the jar files the loader reads from `minecraft/mods` (sorted names bounded to 96
+  characters and 600 entries, control characters replaced, the player's own mods and
+  recorded mods that vanished flagged, `.disabled` files only counted), with the full
+  list written once per process unless it changes. The folder is read through
+  no-follow handles and no file is opened. Redact home paths, URL
   queries, bearer tokens, JWTs and Panita serials, bound each note to 1 KiB and
   each file to 5 MiB, and never write credentials, callbacks, account data or raw
   game output. Create the folder 0700 and files 0600 on Unix. Delete only
