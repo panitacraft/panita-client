@@ -41,3 +41,18 @@ test('copy notices expire, repeated copies restart the timer, and notices includ
   act(() => { vi.advanceTimersByTime(1000); });
   expect(screen.queryByText('Código copiado.')).toBeNull();
 });
+
+function ErrorFixture() {
+  const toast = useTransientNotice();
+  return <><button onClick={() => toast.show('No pudimos abrir la carpeta.', 'error')}>Fallar</button><TransientNotice notice={toast.notice} /></>;
+}
+
+test('an error without an action stays longer than a confirmation and then leaves', () => {
+  vi.useFakeTimers();
+  render(<ErrorFixture />);
+  fireEvent.click(screen.getByRole('button', { name: 'Fallar' }));
+  act(() => { vi.advanceTimersByTime(7000); });
+  expect(screen.getByText('No pudimos abrir la carpeta.')).toBeTruthy();
+  act(() => { vi.advanceTimersByTime(1000); });
+  expect(screen.queryByText('No pudimos abrir la carpeta.')).toBeNull();
+});

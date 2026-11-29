@@ -193,8 +193,21 @@ test('installation shows byte progress, cancellation and an explicit retry after
   await user.click(screen.getByRole('button', { name: 'Cancelar operación' }));
   expect(backend.invoke).toHaveBeenCalledWith('cancel_play', { instanceId: 'pack-a', requestId: 'request' });
   await emit(entry({ phase: 'failed', operation: 'install', error: 'artifact_mismatch' }));
-  await screen.findByRole('alert');
+  // The failure is told with a toast, not a paragraph above the button.
+  const toast = await screen.findByText('Un archivo descargado no coincide con el original. Inténtalo de nuevo.');
+  expect(toast.closest('.transient-notice')).not.toBeNull();
+  expect(document.querySelector('.account-error')).toBeNull();
+  expect(screen.queryByRole('alert')).toBeNull();
   expect(screen.getByRole('button', { name: 'Reintentar instalación' })).toBeTruthy();
+});
+
+test('a failed installation toast leaves when the player starts another operation', async () => {
+  mount();
+  await screen.findByRole('heading', { name: 'Aventura', exact: true });
+  await emit(entry({ phase: 'failed', operation: 'install', error: 'artifact_mismatch' }));
+  await screen.findByText('Un archivo descargado no coincide con el original. Inténtalo de nuevo.');
+  await emit(entry({ requestId: 'again', phase: 'installing', operation: 'install' }));
+  await waitFor(() => expect(screen.queryByText('Un archivo descargado no coincide con el original. Inténtalo de nuevo.')).toBeNull());
 });
 
 test('running controls survive navigation and force stop never happens without confirmation', async () => {

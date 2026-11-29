@@ -101,10 +101,12 @@ export function PlayNotice({ names = {}, versions = {} }: { names?: Record<strin
       });
     }
   }, [play?.snapshot, toast.show, toast.clear, names]);
+  // A failed command is a toast like every other outcome; clearing and repeating it announces it again.
+  useEffect(() => { if (play?.error) toast.show(play.error, 'error'); }, [play?.error, toast.show]);
   return <><TransientNotice notice={toast.notice} />
-    {completion && <CompletionDialog heading={completion.heading} name={names[completion.instanceId] ?? null} outcome={completion.outcome} version={versions[completion.instanceId] ?? null} details={completion.details} busy={!isTauri()} error={completionError} onClose={() => { setCompletion(null); detailsToast.current = null; toast.clear(); }}
+    {completion &&<CompletionDialog heading={completion.heading} name={names[completion.instanceId] ?? null} outcome={completion.outcome} version={versions[completion.instanceId] ?? null} details={completion.details} busy={!isTauri()} error={completionError} onClose={() => { setCompletion(null); detailsToast.current = null; toast.clear(); }}
       onOpenBackups={() => { setCompletionError(null); void invoke('open_instance_folder', { instanceId: completion.instanceId, folder: 'pack-backups' }).catch(cause => setCompletionError(messageForError(cause))); }} />}
-    {play?.error && <p role="alert">{play.error}</p>}
+    {/* Not a toast: this is a state that lasts while the window cannot close, and repeated attempts do not change it. */}
     {play?.snapshot?.closeBlocked && <p className="catalog-notice" role="alert">No pudimos cerrar esta ventana. Cancela la instalación o el inicio pendiente y vuelve a intentarlo. Puedes minimizar esta ventana.</p>}
   </>;
 }
@@ -134,7 +136,6 @@ export function PlayControls({ instanceId, instanceName, allowed, installAllowed
   const [busy, setBusy] = useState(false);
   const busyRef = useRef(false);
   const [variantDialog, setVariantDialog] = useState<{ options: VariantOption[] | null; error: string | null } | null>(null);
-  const [switchNotice, setSwitchNotice] = useState<Variant | null>(null);
   const switched = useRef<string | null>(null);
   const [forceQuestion, setForceQuestion] = useState<string | null>(null);
   const [updateQuestion, setUpdateQuestion] = useState<(UpdateTarget & { backupWorlds: boolean }) | null>(null);
@@ -156,7 +157,7 @@ export function PlayControls({ instanceId, instanceName, allowed, installAllowed
   const [lastBackup, setLastBackup] = useState(true);
   const [logError, setLogError] = useState<string | null>(null);
   const toast = useTransientNotice();
-  const [cleanupError, setCleanupError] = useState<string | null>(null);
+  const fail = (cause: unknown) => toast.show(messageForError(cause), 'error');
   // The list behind a toast, read in a modal: the player's files in the way, files to
   // download by hand, or native folders a manual cleanup could not remove.
   const [details, setDetails] = useState<'conflicts' | 'manual' | 'natives' | null>(null);
@@ -176,6 +177,23 @@ export function PlayControls({ instanceId, instanceName, allowed, installAllowed
     noticeToast.current = true;
     toast.show(notice.message, 'error', kind ? { label: 'Ver detalles', onClick: () => setDetails(kind) } : undefined);
   }, [noticeKey]);
+  // Every other thing an operation reports is a toast too, announced once per operation. When several arrive
+  // together the last one is the one that stays, so the failure goes last.
+  const retained = entry && (entry.operation === 'repair' || entry.operation === 'uninstall') && !active && entry.retainedFiles > 0
+    ? `Conservamos ${entry.retainedFiles} archivos nativos modificados o que no pudimos comprobar.` : null;
+  const consoleFailure = entry?.consoleError
+    ? `Minecraft se inició, pero no pudimos abrir su consola automáticamente. Puedes volver a intentarlo con «Ver registro». ${messageForError(entry.consoleError)}` : null;
+  const failure = entry?.error && entry.error !== 'operation_cancelled' && !notice ? messageForError(entry.error) : null;
+  useEffect(() => {
+    if (!entry) return;
+    for (const [kind, message, tone] of [['retained', retained, 'success'], ['console', consoleFailure, 'error'], ['failure', failure, 'error']] as const) {
+      const key = `${entry.requestId}:${kind}`;
+      if (!message || announced.current.has(key)) continue;
+      announced.current.add(key);
+      noticeToast.current = true;
+      toast.show(message, tone);
+    }
+  }, [entry?.requestId, retained, consoleFailure, failure]);
   // The toast is about the operation that ended. Once the player starts another one (Continuar y guardar mis
   // archivos, or Update again) it has been acted on, and a toast that stays until dismissed must not sit over the new progress.
   useEffect(() => {
@@ -239,7 +257,7 @@ export function PlayControls({ instanceId, instanceName, allowed, installAllowed
   useEffect(() => {
     if (!automaticSwitch || !switchKey || active || busyRef.current || !isTauri() || !play?.snapshot || switched.current === switchKey) return;
     switched.current = switchKey;
-    setSwitchNotice(automaticSwitch.installed);
+    toast.show(withdrawnVariantText(automaticSwitch.installed));
     const update: UpdateArguments = { from_version: automaticSwitch.pin, to_version: automaticSwitch.pin, backup_worlds: false, from_variant: automaticSwitch.installed, to_variant: automaticSwitch.to };
     void act('begin_update', { requestId: crypto.randomUUID(), update });
   }, [switchKey, active, play?.snapshot]);
@@ -248,7 +266,6 @@ export function PlayControls({ instanceId, instanceName, allowed, installAllowed
     if (busyRef.current) return;
     busyRef.current = true;
     setBusy(true);
-    setCleanupError(null);
     toast.show('Eliminando las carpetas nativas antiguas…', 'progress');
     try {
       const report = await invoke<NativeCleanupReport>('clean_native_cache', { instanceId });
@@ -257,7 +274,7 @@ export function PlayControls({ instanceId, instanceName, allowed, installAllowed
         toast.show(nativeCleanupSummary(report), 'error', { label: 'Ver detalles', onClick: () => setDetails('natives') });
       } else toast.show('Caché nativa limpia.');
     } catch (cause) {
-      toast.clear(); setCleanupError(messageForError(cause));
+      fail(cause);
     } finally {
       busyRef.current = false;
       setBusy(false);
@@ -297,11 +314,6 @@ export function PlayControls({ instanceId, instanceName, allowed, installAllowed
 
   return <div className="play-controls">
     <TransientNotice notice={toast.notice} />
-    {logError && <p role="alert">{logError}</p>}
-    {entry?.consoleError && <p role="alert">Minecraft se inició, pero no pudimos abrir su consola automáticamente. Puedes volver a intentarlo con «Ver registro». {messageForError(entry.consoleError)}</p>}
-    {entry && (entry.operation === 'repair' || entry.operation === 'uninstall') && !active && entry.retainedFiles > 0 && <p role="status">Conservamos {entry.retainedFiles} archivos nativos modificados o que no pudimos comprobar.</p>}
-    {switchNotice && <p role="status">{withdrawnVariantText(switchNotice)}</p>}
-    {entry?.error && entry.error !== 'operation_cancelled' && !notice && <p className="account-error" role="alert">{messageForError(entry.error)}</p>}
     {entry?.phase === 'warning' && <div className="catalog-notice" role="alert">
       <p>No pudimos comprobar si esta instancia sigue habilitada. Usaremos la instalación local verificada. Si usas una cuenta Microsoft, necesitas conexión para verificarla.</p>
       {pack && <p>Tampoco podemos comprobar si hay una versión más nueva del modpack, así que esta instalación puede estar desactualizada.</p>}
@@ -327,8 +339,8 @@ export function PlayControls({ instanceId, instanceName, allowed, installAllowed
       <DropdownMenuTrigger asChild><Button className={`split-trigger h-12 w-12 rounded-l-none p-0 ${running && entry?.phase !== 'stopping' ? 'border-danger bg-danger text-foreground hover:border-danger-hover hover:bg-danger-hover focus-visible:ring-danger-hover' : ''}`} disabled={!optionsEnabled} aria-label="Opciones de instancia" title={optionsEnabled ? 'Opciones de instancia' : 'Opciones no disponibles en este momento'}><ChevronDown aria-hidden="true" /></Button></DropdownMenuTrigger>
       <DropdownMenuContent className="instance-menu" align="end" sideOffset={8}>
         {onSettings && <DropdownMenuItem onSelect={onSettings}><Settings2 aria-hidden="true" />Ajustes de la instancia</DropdownMenuItem>}
-        <DropdownMenuItem disabled={busy || !isTauri()} onSelect={() => void invoke('open_instance_folder', { instanceId, folder: 'instance' }).catch(cause => setLogError(messageForError(cause)))}><FolderOpen aria-hidden="true" />Abrir carpeta</DropdownMenuItem>
-        <DropdownMenuItem disabled={busy || !isTauri() || entry?.operation !== 'play' || !(running || entry?.phase === 'exited')} onSelect={() => { if (entry) void invoke('open_game_log', { instanceId, requestId: entry.requestId }).catch(cause => setLogError(messageForError(cause))); }}><FileText aria-hidden="true" />Ver registro</DropdownMenuItem>
+        <DropdownMenuItem disabled={busy || !isTauri()} onSelect={() => void invoke('open_instance_folder', { instanceId, folder: 'instance' }).catch(fail)}><FolderOpen aria-hidden="true" />Abrir carpeta</DropdownMenuItem>
+        <DropdownMenuItem disabled={busy || !isTauri() || entry?.operation !== 'play' || !(running || entry?.phase === 'exited')} onSelect={() => { if (entry) void invoke('open_game_log', { instanceId, requestId: entry.requestId }).catch(fail); }}><FileText aria-hidden="true" />Ver registro</DropdownMenuItem>
         {pack && onPackCache && <DropdownMenuItem onSelect={onPackCache}><Database aria-hidden="true" />Limpiar caché de modpacks…</DropdownMenuItem>}
         {running && entry && <>
           {play?.snapshot?.gracefulStopSupported && entry.phase !== 'stopping' && <DropdownMenuItem disabled={busy} onSelect={() => void act('stop_game', { requestId: entry.requestId, force: false })}><Square aria-hidden="true" />Solicitar cierre</DropdownMenuItem>}
@@ -342,14 +354,13 @@ export function PlayControls({ instanceId, instanceName, allowed, installAllowed
     </>}
     </div>
     </div>
-    {cleanupError && <p role="alert">{cleanupError}</p>}
     {details === 'conflicts' && entry?.packConflicts && notice?.details === 'conflicts' && <ConflictsDialog conflicts={entry.packConflicts} operation={entry.operation}
       resolvable={conflictsResolvable(entry.packConflicts)} canContinue={entry.operation === 'update' && !!retry && conflictsResolvable(entry.packConflicts)}
       busy={busy || !isTauri()} onClose={() => setDetails(null)}
       onContinue={() => { if (!retry) return; setDetails(null); void act('begin_update', { requestId: crypto.randomUUID(), update: { ...retry, move_aside: true } }); }} />}
     {details === 'manual' && entry?.packAwaiting && notice?.details === 'manual' && <ManualFilesDialog files={entry.packAwaiting} busy={busy || !isTauri()} onClose={() => setDetails(null)}
-      onOpenSource={file => void invoke('open_curseforge_project', { projectId: file.projectId }).catch(cause => setLogError(messageForError(cause)))}
-      onOpenFolder={file => void invoke('open_instance_folder', { instanceId, folder: file.folder }).catch(cause => setLogError(messageForError(cause)))} />}
+      onOpenSource={file => void invoke('open_curseforge_project', { projectId: file.projectId }).catch(fail)}
+      onOpenFolder={file => void invoke('open_instance_folder', { instanceId, folder: file.folder }).catch(fail)} />}
     {details === 'natives' && nativeReport && <DetailsDialog title="Carpetas nativas antiguas" onClose={() => setDetails(null)}><NativeCleanupSection report={nativeReport} /></DetailsDialog>}
     {variantDialog && <VariantDialog variants={variants} options={variantDialog.options} error={variantDialog.error} busy={busy} onConfirm={confirmVariant} onCancel={() => setVariantDialog(null)} />}
     <dialog ref={uninstallDialog} className="update-dialog update-modal" aria-labelledby={instanceId + '-uninstall-title'} onCancel={() => setUninstallQuestion(false)} onClose={() => { if (!uninstallDialog.current?.open) setUninstallQuestion(false); }}>

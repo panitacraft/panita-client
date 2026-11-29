@@ -18,7 +18,8 @@ export function useTransientNotice() {
   const show = useCallback((message: string, tone: Notice['tone'] = 'success', action?: NoticeAction) => {
     clearTimeout(timer.current);
     setNotice({ message, tone, action, dismiss: action ? clear : undefined });
-    if (tone !== 'progress' && !action) timer.current = setTimeout(() => setNotice(null), 4000);
+    // An error is a sentence the player has to read and act on, so it stays longer than a confirmation.
+    if (tone !== 'progress' && !action) timer.current = setTimeout(() => setNotice(null), tone === 'error' ? 8000 : 4000);
   }, [clear]);
   useEffect(() => () => clearTimeout(timer.current), []);
   return { notice, show, clear };
