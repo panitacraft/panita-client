@@ -128,7 +128,10 @@ mod windows_tests {
             command_target("\"C:\\Apps\\panita-client.exe\" \"%1\""),
             Some("C:\\Apps\\panita-client.exe")
         );
-        assert_eq!(command_target("  \"C:\\a b\\x.exe\" \"%1\""), Some("C:\\a b\\x.exe"));
+        assert_eq!(
+            command_target("  \"C:\\a b\\x.exe\" \"%1\""),
+            Some("C:\\a b\\x.exe")
+        );
         assert_eq!(command_target("C:\\x.exe %1"), None);
         assert_eq!(command_target("\"unterminated"), None);
     }

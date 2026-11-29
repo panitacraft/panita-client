@@ -289,7 +289,11 @@ mod tests {
     #[test]
     fn a_blocked_connect_is_access_denied_with_its_os_number() {
         let io = std::io::Error::new(std::io::ErrorKind::PermissionDenied, "blocked");
-        let cause = cause_of(vec![request(), Box::new(Plain("client error (Connect)")), Box::new(io)]);
+        let cause = cause_of(vec![
+            request(),
+            Box::new(Plain("client error (Connect)")),
+            Box::new(io),
+        ]);
         assert_eq!(
             cause,
             Cause {
@@ -303,9 +307,8 @@ mod tests {
 
     #[test]
     fn connection_failures_have_distinct_classes() {
-        let class = |kind| {
-            cause_of(vec![request(), Box::new(std::io::Error::new(kind, "x"))]).class
-        };
+        let class =
+            |kind| cause_of(vec![request(), Box::new(std::io::Error::new(kind, "x"))]).class;
         use std::io::ErrorKind;
         assert_eq!(class(ErrorKind::ConnectionRefused), "refused");
         assert_eq!(class(ErrorKind::ConnectionReset), "reset");
@@ -328,7 +331,9 @@ mod tests {
         assert_eq!(certificate.class, "tls_certificate");
         let closed = cause_of(vec![
             request(),
-            Box::new(Plain("peer closed connection without sending TLS close_notify")),
+            Box::new(Plain(
+                "peer closed connection without sending TLS close_notify",
+            )),
         ]);
         assert_eq!(closed.class, "tls");
     }
