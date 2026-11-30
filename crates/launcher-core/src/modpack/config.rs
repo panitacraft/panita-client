@@ -105,6 +105,7 @@ pub fn apply<R: Read + Seek>(
             desired: digest.hashes.clone(),
             size: digest.size,
             baseline: absent.then(|| digest.hashes.clone()),
+            optional: false,
         });
         if !absent {
             outcome.skipped.push(SkippedConfiguration {

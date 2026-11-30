@@ -16,6 +16,14 @@ fn managed(path: &str, ownership: Ownership, desired: u64, baseline: Option<u64>
         desired: hashes(desired),
         size: 10,
         baseline: baseline.map(hashes),
+        optional: false,
+    }
+}
+
+fn optional_managed(path: &str, desired: u64) -> ManagedFile {
+    ManagedFile {
+        optional: true,
+        ..managed(path, Ownership::Content, desired, Some(desired))
     }
 }
 
@@ -45,8 +53,16 @@ fn want(path: &str, ownership: Ownership, desired: u64) -> Incoming {
         ownership,
         desired: hashes(desired),
         size: 10,
+        optional: false,
         adopt_equal: false,
         source: 0,
+    }
+}
+
+fn want_optional(path: &str, desired: u64) -> Incoming {
+    Incoming {
+        optional: true,
+        ..want(path, Content, desired)
     }
 }
 
@@ -495,4 +511,66 @@ fn a_rejected_state_names_the_file_that_broke_it() {
         error.as_ref().and_then(|error| error.path()),
         Some("config/seed.toml")
     );
+}
+
+#[test]
+fn an_optional_mod_the_player_deleted_is_not_brought_back_by_an_update() {
+    let old = state(vec![optional_managed("mods/extra.jar", 1)], &[]);
+    // Same bytes and a new version of the same mod: both stay deleted.
+    for desired in [1, 2] {
+        let result = run(&old, vec![want_optional("mods/extra.jar", desired)], &[]);
+        assert!(result.steps.is_empty() && result.conflicts.is_empty());
+        assert_eq!(result.files, old.files);
+    }
+}
+
+#[test]
+fn an_optional_mod_that_becomes_required_or_is_new_is_installed() {
+    let old = state(vec![optional_managed("mods/extra.jar", 1)], &[]);
+    // The new version no longer marks it optional.
+    let required = run(&old, vec![want("mods/extra.jar", Content, 1)], &[]);
+    assert_eq!(ops(&required), [("mods/extra.jar", Op::Write, false)]);
+    assert!(!required.files[0].optional);
+    // An optional mod the previous version did not have is not "deleted".
+    let added = run(&old, vec![want_optional("mods/new.jar", 3)], &[]);
+    assert_eq!(ops(&added), [("mods/new.jar", Op::Write, false)]);
+    assert!(added.files[0].optional);
+}
+
+#[test]
+fn a_required_mod_the_player_deleted_is_still_restored() {
+    let old = state(vec![managed("mods/core.jar", Content, 1, Some(1))], &[]);
+    let result = run(&old, vec![want("mods/core.jar", Content, 1)], &[]);
+    assert_eq!(ops(&result), [("mods/core.jar", Op::Write, false)]);
+}
+
+#[test]
+fn repair_restores_a_deleted_optional_mod() {
+    let old = state(vec![optional_managed("mods/extra.jar", 1)], &[]);
+    let result = repair_diff(&old, vec![want_optional("mods/extra.jar", 1)], &mut |_| {
+        Ok(Local::Absent)
+    })
+    .unwrap_or_else(|_| panic!("repair"));
+    assert_eq!(ops(&result), [("mods/extra.jar", Op::Write, false)]);
+}
+
+#[test]
+fn the_optional_marker_is_written_only_when_set_and_only_for_content() {
+    let required = managed("mods/core.jar", Content, 1, Some(1));
+    let optional = optional_managed("mods/extra.jar", 2);
+    let json = |file: &ManagedFile| serde_json::to_string(file).unwrap_or_default();
+    assert!(!json(&required).contains("optional"));
+    assert!(json(&optional).contains("\"optional\":true"));
+    let back: ManagedFile =
+        serde_json::from_str(&json(&required)).unwrap_or_else(|_| panic!("read"));
+    assert!(!back.optional);
+    let id = Uuid::new_v4();
+    let mut pack = state(vec![optional], &[]);
+    pack.id = id;
+    assert!(pack.validate(id).is_ok());
+    let mut config = managed("config/a.toml", Enforced, 3, Some(3));
+    config.optional = true;
+    let mut pack = state(vec![config], &[]);
+    pack.id = id;
+    assert!(pack.validate(id).is_err());
 }

@@ -15,6 +15,7 @@ pub mod launch;
 mod linux_window;
 mod log_context;
 pub mod maintenance;
+pub(crate) mod mod_list;
 pub mod native_cache;
 pub mod natives;
 pub mod plan;

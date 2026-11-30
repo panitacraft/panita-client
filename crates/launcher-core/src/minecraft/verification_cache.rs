@@ -266,6 +266,11 @@ impl VerificationCache {
                 .ok_or_else(invalid)?;
             let key = format!("pack/{}", file.path);
             let Some(before) = game.stamp(&file.path)? else {
+                // A deleted optional mod is the player's choice; Repair restores it.
+                if file.optional {
+                    continue;
+                }
+                super::install::mismatch("pack", &format!("{} state=missing", file.path));
                 return Ok(false);
             };
             if self.entries.get(&key).is_some_and(|receipt| {
@@ -281,7 +286,16 @@ impl VerificationCache {
             {
                 self.hashed += 1;
             }
-            if game.compare(&file.path, &expected, cancel)? != Content::Matches {
+            let content = game.compare(&file.path, &expected, cancel)?;
+            if content != Content::Matches {
+                super::install::mismatch(
+                    "pack",
+                    &format!(
+                        "{} state={}",
+                        file.path,
+                        super::install::content_state(content)
+                    ),
+                );
                 return Ok(false);
             }
             // Never attach an old hash result to metadata changed during the read.
@@ -371,6 +385,7 @@ mod pack_tests {
                 desired: hashes.clone(),
                 size: body.len() as u64,
                 baseline: Some(hashes),
+                optional: false,
             }],
             consumed_defaults: Default::default(),
             skipped_configuration: Vec::new(),
@@ -425,6 +440,26 @@ mod pack_tests {
         let mut other = pack(b"another expected file");
         other.files[0].size = body.len() as u64;
         assert_eq!(cache.verify_pack(&game, &other, &cancel).ok(), Some(false));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_deleted_optional_pack_file_does_not_fail_but_a_changed_one_does() {
+        let (root, game) = game();
+        let body = b"optional mod bytes".to_vec();
+        let path = root.join("minecraft/mods/a.jar");
+        let (mut state, cancel) = (pack(&body), Cancellation::default());
+        let mut cache = VerificationCache::default();
+        // Required by default: absence fails the Play check.
+        assert_eq!(cache.verify_pack(&game, &state, &cancel).ok(), Some(false));
+        state.files[0].optional = true;
+        assert_eq!(cache.verify_pack(&game, &state, &cancel).ok(), Some(true));
+        // Present optional files are still hashed and must match.
+        assert!(std::fs::create_dir_all(path.parent().unwrap_or(&root)).is_ok());
+        assert!(std::fs::write(&path, b"someone else's bytes").is_ok());
+        assert_eq!(cache.verify_pack(&game, &state, &cancel).ok(), Some(false));
+        assert!(std::fs::write(&path, &body).is_ok());
+        assert_eq!(cache.verify_pack(&game, &state, &cancel).ok(), Some(true));
         let _ = std::fs::remove_dir_all(&root);
     }
 }

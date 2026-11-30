@@ -23,6 +23,8 @@ pub struct Incoming {
     pub ownership: Ownership,
     pub desired: Hashes,
     pub size: u64,
+    /// The pack marks this client content optional.
+    pub optional: bool,
     /// A file the player placed by hand (a manual download) counts as installed when
     /// its bytes match, instead of being a collision.
     pub adopt_equal: bool,
@@ -148,6 +150,7 @@ pub fn diff(
             desired: new.desired.clone(),
             size: new.size,
             baseline,
+            optional: new.optional && is_content(&new.ownership),
         };
         // Offered configuration is remembered so a deleted file is never recreated.
         let remember = new.ownership != Ownership::Enforced && !is_content(&new.ownership);
@@ -162,6 +165,16 @@ pub fn diff(
         };
         match here {
             Local::Absent => {
+                // An optional mod the player deleted stays deleted. The record keeps
+                // the file managed, so Repair can still restore it.
+                if let Some(previous) = previous
+                    && previous.optional
+                    && new.optional
+                    && is_content(&new.ownership)
+                {
+                    out.files.push(previous.clone());
+                    continue;
+                }
                 let player_deleted = !is_content(&new.ownership)
                     && new.ownership != Ownership::Enforced
                     && (previous.is_some() || consumed_keys.contains(&k));

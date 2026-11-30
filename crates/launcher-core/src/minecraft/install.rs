@@ -15,6 +15,7 @@ use super::download::{
 use super::natives::NativeFile;
 use super::plan::{InstallPlan, PlannedArtifact};
 use super::{Artifact, Platform, invalid};
+use crate::session_log::Level;
 use crate::{
     catalog::{CatalogClient, CatalogSource},
     error::{CoreError, ErrorCause, ErrorCode, ResultDetail},
@@ -637,12 +638,42 @@ pub(crate) fn verify_play_under_lock(
     root: &std::path::Path,
     cancel: &Cancellation,
 ) -> Result<InstalledLock, CoreError> {
+    let started = std::time::Instant::now();
     let installed = read_installed_under_lock(id, root, cancel)?;
     let mut cache = super::verification_cache::VerificationCache::load(root, &installed)?;
     verify_manifest_inner(paths, id, root, &installed, cancel, Some(&mut cache))?;
     cancel.check()?;
     cache.save(root);
+    crate::network_log::note(
+        Level::Info,
+        &format!(
+            "check installation passed mode=cached elapsed_ms={}",
+            started.elapsed().as_millis()
+        ),
+    );
     Ok(installed)
+}
+
+/// Fixed word for what a pack-file check found.
+pub(crate) fn content_state(content: crate::modpack::gamefs::Content) -> &'static str {
+    use crate::modpack::gamefs::Content;
+    match content {
+        Content::Absent => "missing",
+        Content::Matches => "matches",
+        Content::Differs => "changed",
+        Content::Unsafe => "unsafe",
+    }
+}
+
+/// Name the first file that failed an installation check, so the session log says
+/// what blocked Play. Paths are game or cache relative and hold no account data.
+pub(crate) fn mismatch(stage: &str, file: &str) {
+    let file: String = file
+        .chars()
+        .filter(|ch| !ch.is_control())
+        .take(240)
+        .collect();
+    crate::network_log::note(Level::Warn, &format!("check {stage} mismatch file={file}"));
 }
 
 fn read_installed_under_lock(
@@ -728,7 +759,10 @@ fn verify_manifest_inner(
         if !parents.contains_key(parent) {
             cancel.check()?;
             let (directory, _) = super::download::existing_parent(paths.root(), &file.destination)?
-                .ok_or_else(|| CoreError::new(ErrorCode::ArtifactMismatch))?;
+                .ok_or_else(|| {
+                    mismatch("installation", &file.destination);
+                    CoreError::new(ErrorCode::ArtifactMismatch)
+                })?;
             parents.insert(parent, directory);
         }
     }
@@ -752,6 +786,16 @@ fn verify_manifest_inner(
         .collect::<Result<_, _>>()?,
         None => vec![None; installed.plan.artifacts.len()],
     };
+    if cache.is_some() {
+        crate::network_log::note(
+            Level::Info,
+            &format!(
+                "check installation files={} receipts={}",
+                hits.len(),
+                hits.iter().filter(|hit| **hit == Some(true)).count()
+            ),
+        );
+    }
     #[cfg(test)]
     if let Some(cache) = cache.as_deref_mut() {
         cache.reused += hits.iter().filter(|hit| **hit == Some(true)).count();
@@ -774,6 +818,7 @@ fn verify_manifest_inner(
             }
         };
         if !matches {
+            mismatch("installation", &file.destination);
             return Err(CoreError::new(ErrorCode::ArtifactMismatch));
         }
         executable(paths, file)?;
@@ -799,6 +844,7 @@ fn verify_manifest_inner(
             None => verified_file(&directory, &leaf, &artifact)?,
         };
         if !matches {
+            mismatch("native", &native.path);
             return Err(CoreError::new(ErrorCode::ArtifactMismatch));
         }
     }
@@ -840,6 +886,7 @@ fn verify_manifest_inner(
                         cache.verify_sha256(&parent, leaf, &key, &file.artifact(), &file.sha256)?
                     };
                     if !matches {
+                        mismatch("loader", &file.path);
                         return Err(CoreError::new(ErrorCode::ArtifactMismatch));
                     }
                 }

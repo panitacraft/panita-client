@@ -55,6 +55,13 @@ pub(crate) fn io(error: std::io::Error) -> CoreError {
     crate::storage::map_io_error(error)
 }
 
+/// A download that broke while its body was being read: log the host and cause in
+/// the session log, then report the same player-facing error as before.
+pub(crate) fn interrupted(url: &str, error: &reqwest::Error) -> CoreError {
+    crate::network_log::download_failed(url, error);
+    CoreError::new(ErrorCode::NetworkUnavailable)
+}
+
 pub(crate) fn native_file(file: &private_fs::PrivateFile) -> Result<std::fs::File, CoreError> {
     #[cfg(windows)]
     {
@@ -541,9 +548,15 @@ impl Downloader {
                 Ok(response) if response.status().is_success() => return Ok(response),
                 Ok(response)
                     if response.status().is_server_error()
-                        || response.status() == reqwest::StatusCode::TOO_MANY_REQUESTS => {}
-                Ok(_) => return Err(CoreError::new(ErrorCode::ServiceUnavailable)),
-                Err(_) => {}
+                        || response.status() == reqwest::StatusCode::TOO_MANY_REQUESTS =>
+                {
+                    crate::network_log::download_status(url, response.status().as_u16());
+                }
+                Ok(response) => {
+                    crate::network_log::download_status(url, response.status().as_u16());
+                    return Err(CoreError::new(ErrorCode::ServiceUnavailable));
+                }
+                Err(error) => crate::network_log::download_failed(url, &error),
             }
             if attempt < 2 {
                 tokio::select! {
@@ -563,7 +576,7 @@ impl Downloader {
         loop {
             let chunk = tokio::select! {
                 _ = cancel.cancelled() => return Err(CoreError::new(ErrorCode::OperationCancelled)),
-                chunk = response.chunk() => chunk.map_err(|_| CoreError::new(ErrorCode::NetworkUnavailable))?,
+                chunk = response.chunk() => chunk.map_err(|error| interrupted(url, &error))?,
             };
             let Some(chunk) = chunk else {
                 break;
@@ -779,7 +792,7 @@ impl Downloader {
         loop {
             let chunk = tokio::select! {
                 _ = cancel.cancelled() => return Err(CoreError::new(ErrorCode::OperationCancelled)),
-                chunk = response.chunk() => chunk.map_err(|_| CoreError::new(ErrorCode::NetworkUnavailable))?,
+                chunk = response.chunk() => chunk.map_err(|error| interrupted(&artifact.url, &error))?,
             };
             let Some(chunk) = chunk else {
                 break;
