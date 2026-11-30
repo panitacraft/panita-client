@@ -25,7 +25,10 @@ Panita Client is an unofficial, plug-and-play Minecraft launcher for friends. It
   banners or alert blocks to a page for these. A toast holds one sentence; when a list or a
   decision sits behind it, add a "Ver detalles" action that opens a modal (§5.3). Errors stay
   on screen longer than confirmations, and a toast with an action stays until dismissed or
-  replaced. Announce each outcome once per operation. Inline text is acceptable only when a
+  replaced. A toast's expiry countdown runs only while the launcher window is focused: it
+  starts when the window has focus, pauses when focus is lost and starts again in full when
+  it returns, so a notification shown while the player is in the game is not missed.
+  Announce each outcome once per operation. Inline text is acceptable only when a
   toast cannot do the job: a state that lasts and cannot be announced as an event (for
   example the window-close block), controls that need the text beside them (a confirmation
   with its own buttons), and the result of an action inside an open dialog, which stays in

@@ -56,3 +56,40 @@ test('an error without an action stays longer than a confirmation and then leave
   act(() => { vi.advanceTimersByTime(1000); });
   expect(screen.queryByText('No pudimos abrir la carpeta.')).toBeNull();
 });
+
+test('the countdown only runs while the window is focused', () => {
+  vi.useFakeTimers();
+  const focused = vi.spyOn(document, 'hasFocus').mockReturnValue(false);
+  render(<ErrorFixture />);
+  fireEvent.click(screen.getByRole('button', { name: 'Fallar' }));
+  // Nobody is looking: the toast waits however long the window stays unfocused.
+  act(() => { vi.advanceTimersByTime(60_000); });
+  expect(screen.getByText('No pudimos abrir la carpeta.')).toBeTruthy();
+  // Coming back starts the full countdown.
+  focused.mockReturnValue(true);
+  act(() => { window.dispatchEvent(new Event('focus')); });
+  act(() => { vi.advanceTimersByTime(7000); });
+  expect(screen.getByText('No pudimos abrir la carpeta.')).toBeTruthy();
+  act(() => { vi.advanceTimersByTime(1000); });
+  expect(screen.queryByText('No pudimos abrir la carpeta.')).toBeNull();
+  focused.mockRestore();
+});
+
+test('losing focus pauses the countdown and regaining it starts again in full', () => {
+  vi.useFakeTimers();
+  const focused = vi.spyOn(document, 'hasFocus').mockReturnValue(true);
+  render(<ErrorFixture />);
+  fireEvent.click(screen.getByRole('button', { name: 'Fallar' }));
+  act(() => { vi.advanceTimersByTime(6000); });
+  focused.mockReturnValue(false);
+  act(() => { window.dispatchEvent(new Event('blur')); });
+  act(() => { vi.advanceTimersByTime(60_000); });
+  expect(screen.getByText('No pudimos abrir la carpeta.')).toBeTruthy();
+  focused.mockReturnValue(true);
+  act(() => { window.dispatchEvent(new Event('focus')); });
+  act(() => { vi.advanceTimersByTime(7000); });
+  expect(screen.getByText('No pudimos abrir la carpeta.')).toBeTruthy();
+  act(() => { vi.advanceTimersByTime(1000); });
+  expect(screen.queryByText('No pudimos abrir la carpeta.')).toBeNull();
+  focused.mockRestore();
+});
