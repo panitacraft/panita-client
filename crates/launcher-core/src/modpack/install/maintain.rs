@@ -470,6 +470,7 @@ async fn gather(
             ownership: Ownership::Content,
             desired: item.hashes.clone(),
             size: item.size,
+            optional: item.optional,
             adopt_equal: false,
             source: out.sources.len(),
         });
@@ -487,6 +488,7 @@ async fn gather(
                         sha512: None,
                     },
                     size: file.size,
+                    optional: false,
                     adopt_equal: true,
                     source: out.sources.len(),
                 });
@@ -576,6 +578,7 @@ async fn gather(
                 ownership,
                 desired: digest.hashes,
                 size: digest.size,
+                optional: false,
                 adopt_equal: false,
                 source: out.sources.len(),
             });
@@ -1454,6 +1457,7 @@ pub(crate) async fn run_repair(
             ownership: Ownership::Content,
             desired: item.hashes.clone(),
             size: item.size,
+            optional: item.optional,
             adopt_equal: false,
             source: sources.len(),
         });
@@ -1481,6 +1485,7 @@ pub(crate) async fn run_repair(
                     ownership: Ownership::Content,
                     desired: digest.hashes,
                     size: digest.size,
+                    optional: false,
                     adopt_equal: false,
                     source: sources.len(),
                 });
@@ -1510,6 +1515,13 @@ pub(crate) async fn run_repair(
             _ => return Err(CoreError::new(ErrorCode::ManualFilesRequired)),
         }
     }
+    // Repair also records which recorded files the pack marks optional, so an
+    // installation made before the marker existed gains it without a new version.
+    let optional: BTreeSet<String> = incoming
+        .iter()
+        .filter(|new| new.optional)
+        .map(|new| path_key(&new.path))
+        .collect();
     let result = diff::repair_diff(&old, incoming, &mut |path| {
         game.fingerprint(path, cancel).at_path(path)
     })
@@ -1551,10 +1563,17 @@ pub(crate) async fn run_repair(
             )
             .await?
         };
-        let installed = InstalledLock {
-            pack: previous.pack.clone(),
-            ..base
-        };
+        let mut pack = previous.pack.clone();
+        if let Some(pack) = pack.as_mut() {
+            for file in pack
+                .files
+                .iter_mut()
+                .filter(|file| file.ownership == Ownership::Content)
+            {
+                file.optional = optional.contains(&path_key(&file.path));
+            }
+        }
+        let installed = InstalledLock { pack, ..base };
         validate_manifest(&installed, id)?;
         journal.ledger = ledger_of(&result);
         journal.prepared = Some(installed.clone());

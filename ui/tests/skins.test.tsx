@@ -283,6 +283,43 @@ test('adding a skin previews the file, model and cape before saving and can appl
   expect(screen.queryByRole('dialog')).toBeNull();
 });
 
+test('a new skin shows its suggested name as a placeholder and keeps it when the field stays empty', async () => {
+  const user = userEvent.setup({ applyAccept: false });
+  mount();
+  await user.click(await screen.findByRole('button', { name: /^Nueva skin/ }));
+  const scope = within(await screen.findByRole('dialog', { name: 'Añadir skin' }));
+  const name = scope.getByLabelText('Nombre') as HTMLInputElement;
+  expect(name.value).toBe('');
+  expect(name.placeholder).toBe('Skin de PlayerOne');
+  await user.upload(scope.getByLabelText('Archivo de skin'), new File([new Uint8Array([137, 80, 78, 71])], 'mi-skin.png', { type: 'image/png' }));
+  await user.click(await scope.findByRole('button', { name: 'Guardar' }));
+  await waitFor(() => expect(calls('skins_add_look')).toEqual([expect.objectContaining({ name: 'Skin de PlayerOne' })]));
+});
+
+test('the chosen file can be replaced and its preview animation paused', async () => {
+  const user = userEvent.setup({ applyAccept: false });
+  mount();
+  await user.click(await screen.findByRole('button', { name: /^Nueva skin/ }));
+  const scope = within(await screen.findByRole('dialog', { name: 'Añadir skin' }));
+  const input = scope.getByLabelText('Archivo de skin') as HTMLInputElement;
+  await user.upload(input, new File([new Uint8Array([137, 80, 78, 71])], 'primera.png', { type: 'image/png' }));
+  expect(await scope.findByText('primera.png')).toBeTruthy();
+
+  expect(scope.getByTestId('viewer').dataset.playing).toBe('true');
+  await user.click(scope.getByRole('button', { name: 'Pausar animación' }));
+  expect(scope.getByTestId('viewer').dataset.playing).toBe('false');
+  await user.click(scope.getByRole('button', { name: 'Reanudar animación' }));
+  expect(scope.getByTestId('viewer').dataset.playing).toBe('true');
+
+  // "Cambiar archivo" opens the same file picker, and a second file replaces the first.
+  const opened = vi.spyOn(input, 'click');
+  await user.click(scope.getByRole('button', { name: 'Cambiar archivo' }));
+  expect(opened).toHaveBeenCalledTimes(1);
+  await user.upload(input, new File([new Uint8Array([137, 80, 78, 72])], 'segunda.png', { type: 'image/png' }));
+  expect(await scope.findByText('segunda.png')).toBeTruthy();
+  expect(scope.queryByText('primera.png')).toBeNull();
+});
+
 test('a rejected skin file keeps the dialog open with the reason and saves nothing', async () => {
   const user = userEvent.setup({ applyAccept: false });
   failure = { skins_add_look: 'invalid_skin' };

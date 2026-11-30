@@ -259,6 +259,7 @@ fn state_retains_deleted_defaults_and_separates_skipped_desired_content() {
             desired: hashes.clone(),
             size: 100,
             baseline: None,
+            optional: false,
         }],
         consumed_defaults: BTreeSet::from(["options.txt".into()]),
         skipped_configuration: vec![SkippedConfiguration {

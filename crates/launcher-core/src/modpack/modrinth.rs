@@ -94,14 +94,18 @@ impl ModrinthClient {
         if !pin(version) {
             return Err(invalid());
         }
+        let url = format!("{}/v2/version/{version}", self.base);
         let mut response = self
             .client
-            .get(format!("{}/v2/version/{version}", self.base))
+            .get(&url)
             .header(header::ACCEPT, "application/json")
             .send()
             .await
-            .map_err(|_| CoreError::new(ErrorCode::NetworkUnavailable))?;
+            .map_err(|error| crate::minecraft::download::interrupted(&url, &error))?;
         let status = response.status();
+        if status != StatusCode::OK && status != StatusCode::NOT_FOUND {
+            crate::network_log::download_status(&url, status.as_u16());
+        }
         if status == StatusCode::NOT_FOUND {
             return Err(CoreError::new(ErrorCode::InstanceMissing));
         }
@@ -122,7 +126,7 @@ impl ModrinthClient {
         while let Some(chunk) = response
             .chunk()
             .await
-            .map_err(|_| CoreError::new(ErrorCode::NetworkUnavailable))?
+            .map_err(|error| crate::minecraft::download::interrupted(&url, &error))?
         {
             if chunk.len() > MAX_DOCUMENT_BYTES - bytes.len() {
                 return Err(invalid());

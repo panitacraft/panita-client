@@ -18,6 +18,24 @@ Panita Client is an unofficial, plug-and-play Minecraft launcher for friends. It
 - Write code, identifiers, comments, API documentation, developer logs, commit messages, and repository documentation in English.
 - Write player-facing text in Spanish, including launcher screens, notifications, and user-facing errors. Translate technical errors at the presentation boundary.
 - Use icons where useful without overloading the interface. Do not rely on icons or color alone to convey errors or status.
+- Notifications are toasts, never inline text (owner rule, 2026-11-29). Every notification
+  of an outcome, error, warning or confirmation, such as a failed installation, a failed
+  command, a completed operation or a skipped action, is shown as a toast through the shared
+  transient notice, whenever that is possible and fits the interface. Do not add paragraphs,
+  banners or alert blocks to a page for these. A toast holds one sentence; when a list or a
+  decision sits behind it, add a "Ver detalles" action that opens a modal (§5.3). Errors stay
+  on screen longer than confirmations, and a toast with an action stays until dismissed or
+  replaced. A toast's expiry countdown runs only while the launcher window is focused: it
+  starts when the window has focus, pauses when focus is lost and starts again in full when
+  it returns, so a notification shown while the player is in the game is not missed.
+  Announce each outcome once per operation. Inline text is acceptable only when a
+  toast cannot do the job: a state that lasts and cannot be announced as an event (for
+  example the window-close block), controls that need the text beside them (a confirmation
+  with its own buttons), and the result of an action inside an open dialog, which stays in
+  that dialog. Text that is part of the content, such as a label or a field's own validation
+  hint, is not a notification. Existing inline notifications outside the instance controls
+  are converted as each screen is next changed. Verified by component tests; the toast
+  region is shared, so one toast replaces the previous one.
 
 ### Communication with the project owner
 
@@ -551,7 +569,10 @@ first, because the page always works on the selected one.
   of the browser's.
 - The add and edit skin dialog follows the owner's mockup (2026-11-26): a header with a green icon, the title
   and a close button; on the left a dashed upload panel ("Elegir archivo", PNG of 64×64 or 64×32) that the 3D
-  preview replaces once a file is chosen (with a "Cambiar archivo" bar); on the right the name, the arm model
+  preview replaces once a file is chosen (with a "Cambiar archivo" bar that stays above the preview so it can be
+  clicked, and the same pause/play button as the page's preview, owner request, 2026-11-29); on the right the name
+  (an empty field whose placeholder is the suggested name, "Skin de {player}", which a field left empty keeps; owner
+  request, 2026-11-29; editing starts with the saved name), the arm model
   ("Brazos") and the cape ("Capa", followed by the chosen cape's name) as a grid of square tiles without text,
   the chosen one marked with a green check. A cape's name is its tooltip and accessible name. The primary
   button "Guardar y aplicar" uses the `UserCheck` icon.
@@ -810,13 +831,32 @@ and individual measurements are evidence, not product guarantees.
   `logs/session-{timestamp}-{id}.log` from its own header, with timestamp, level, the same
   fixed events and error codes, a header with launcher version, platform and
   hardware facts (operating system, processor, logical cores, memory, graphics
-  adapter, disk capacity), and redacted free-text notes (game exit codes, settings
+  adapter, disk capacity) and the kinds of characters in the profile path
+  (owner request, 2026-11-28: whether it holds non-ASCII characters, their Unicode
+  code points and ASCII symbols such as a dot or space, never the user name itself,
+  because legacy code pages broke the Java probe), and redacted free-text notes (game exit codes, settings
   changes with old and new values, account and Panita activation actions without
   names or serials), plus network notes: one line per API call to Microsoft, Xbox,
   Minecraft services and the Panita API with a fixed service and route label,
   status or failure class and elapsed time (never URLs, bodies or headers; frequent
   activation polls log only failures), and a line whenever connectivity changes
-  between reachable and unreachable. Redact home paths, URL
+  between reachable and unreachable. Owner request, 2026-11-29, for diagnosing
+  blocked networks and incomplete instances: a failed download writes one line with
+  the host of an already allowlisted URL (never a path, query or credential), the
+  transport kind, a fixed cause (`dns`, `tls_certificate`, `tls`, `access_denied`,
+  `refused`, `reset`, `timeout`, `unreachable`, `unknown`) and the operating system
+  error number, and an unexpected download status is logged the same way, with at
+  most five lines per host per process and one notice after that; a refused Windows
+  protocol registration writes a fixed reason, the registry error code and, for
+  another handler, whether its target still exists; the Play check writes its start,
+  the catalog answer, the result with the error code and detail, and its duration,
+  names the first file and state (`missing`, `changed`) that fails an installation,
+  native, loader or pack check, and, after a passing check of a pack instance, lists
+  the jar files the loader reads from `minecraft/mods` (sorted names bounded to 96
+  characters and 600 entries, control characters replaced, the player's own mods and
+  recorded mods that vanished flagged, `.disabled` files only counted), with the full
+  list written once per process unless it changes. The folder is read through
+  no-follow handles and no file is opened. Redact home paths, URL
   queries, bearer tokens, JWTs and Panita serials, bound each note to 1 KiB and
   each file to 5 MiB, and never write credentials, callbacks, account data or raw
   game output. Create the folder 0700 and files 0600 on Unix. Delete only
@@ -930,6 +970,16 @@ and individual measurements are evidence, not product guarantees.
   list are local operations that need no Panita session or connectivity;
   downloading the remaining files still needs the §4.5 gate. Install optional
   client files automatically for now.
+- Optional mods (owner decision, 2026-11-29). A file whose manifest `env.client` is
+  `optional` is recorded in `installed.json` schema 5 with `optional: true` (written
+  only when true; a record without it reads as required, and older builds reject the
+  key and must not operate on that data). The marker applies to content files only.
+  A player who deletes such a file has made a choice: the Play check and the full
+  audit accept its absence, an update does not bring it back while the new pack still
+  marks it optional, and Repair restores it and records the marker on installations
+  made before it existed. A present optional file must still match its recorded bytes.
+  A required file, or an optional file the new pack makes required, is restored as
+  before. Verified by tests; unvalidated in a real launch on Windows and Ubuntu x64 (§6).
 - Modpack updates are mandatory (owner decision, 2026-10-27): a newer published
   pack version replaces Play with Update until applied, except during a catalog or
   network outage, with the warning described in Annex A. This supersedes the

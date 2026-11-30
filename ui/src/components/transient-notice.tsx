@@ -14,13 +14,29 @@ type Notice = TransientNoticeState;
 export function useTransientNotice() {
   const [notice, setNotice] = useState<Notice | null>(null);
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
-  const clear = useCallback(() => { clearTimeout(timer.current); setNotice(null); }, []);
-  const show = useCallback((message: string, tone: Notice['tone'] = 'success', action?: NoticeAction) => {
+  // How long the toast on screen lasts once counted, or null when it does not expire by itself.
+  const lifetime = useRef<number | null>(null);
+  const clear = useCallback(() => { clearTimeout(timer.current); lifetime.current = null; setNotice(null); }, []);
+  // The countdown only runs while the window is focused, so a toast that appears while the player is in the
+  // game or another application is still there when they come back. Losing focus pauses it; regaining focus
+  // starts it again in full.
+  const arm = useCallback(() => {
     clearTimeout(timer.current);
+    if (lifetime.current === null || !document.hasFocus()) return;
+    timer.current = setTimeout(() => { lifetime.current = null; setNotice(null); }, lifetime.current);
+  }, []);
+  const show = useCallback((message: string, tone: Notice['tone'] = 'success', action?: NoticeAction) => {
     setNotice({ message, tone, action, dismiss: action ? clear : undefined });
-    if (tone !== 'progress' && !action) timer.current = setTimeout(() => setNotice(null), 4000);
-  }, [clear]);
-  useEffect(() => () => clearTimeout(timer.current), []);
+    // An error is a sentence the player has to read and act on, so it stays longer than a confirmation.
+    lifetime.current = tone !== 'progress' && !action ? (tone === 'error' ? 8000 : 4000) : null;
+    arm();
+  }, [clear, arm]);
+  useEffect(() => {
+    const pause = () => clearTimeout(timer.current);
+    window.addEventListener('focus', arm);
+    window.addEventListener('blur', pause);
+    return () => { window.removeEventListener('focus', arm); window.removeEventListener('blur', pause); clearTimeout(timer.current); };
+  }, [arm]);
   return { notice, show, clear };
 }
 

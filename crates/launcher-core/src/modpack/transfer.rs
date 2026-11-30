@@ -269,8 +269,12 @@ impl PackDownloader {
                 _ = cancel.cancelled() => return Err(CoreError::new(ErrorCode::OperationCancelled).into()),
                 response = self.client.get(self.connect_url(&current)).send() => response,
             };
-            let Ok(response) = result else {
-                return Err(Failure::Transient(None));
+            let response = match result {
+                Ok(response) => response,
+                Err(error) => {
+                    crate::network_log::download_failed(current.as_str(), &error);
+                    return Err(Failure::Transient(None));
+                }
             };
             let status = response.status();
             if status == StatusCode::OK {
@@ -298,6 +302,7 @@ impl PackDownloader {
             if *origin == Origin::Curseforge && matches!(status.as_u16(), 403 | 404 | 410) {
                 return Err(Failure::Withdrawn);
             }
+            crate::network_log::download_status(current.as_str(), status.as_u16());
             if status == StatusCode::REQUEST_TIMEOUT
                 || status == StatusCode::TOO_MANY_REQUESTS
                 || status.is_server_error()
@@ -336,8 +341,12 @@ impl PackDownloader {
                 _ = cancel.cancelled() => return Err(CoreError::new(ErrorCode::OperationCancelled).into()),
                 chunk = response.chunk() => chunk,
             };
-            let Ok(chunk) = chunk else {
-                return Err(Failure::Transient(None));
+            let chunk = match chunk {
+                Ok(chunk) => chunk,
+                Err(error) => {
+                    crate::network_log::download_failed(initial.as_str(), &error);
+                    return Err(Failure::Transient(None));
+                }
             };
             let Some(chunk) = chunk else {
                 break;

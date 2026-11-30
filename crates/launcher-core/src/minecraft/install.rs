@@ -15,9 +15,10 @@ use super::download::{
 use super::natives::NativeFile;
 use super::plan::{InstallPlan, PlannedArtifact};
 use super::{Artifact, Platform, invalid};
+use crate::session_log::Level;
 use crate::{
     catalog::{CatalogClient, CatalogSource},
-    error::{CoreError, ErrorCode},
+    error::{CoreError, ErrorCause, ErrorCode, ResultDetail},
     panita_api::PanitaCredentials,
     paths::AppPaths,
     registry::{InstallationRecord, InstallationState, InstanceRegistry},
@@ -244,14 +245,16 @@ async fn verify_java(
             .await
             .map_err(io)?;
         if output.len() > 16 * 1024 {
-            return Err(invalid());
+            return Err(invalid().with_cause(ErrorCause::RuntimeProbeInvalid));
         }
         let status = child.wait().await.map_err(io)?;
         if !status.success() {
             return Err(CoreError::new(ErrorCode::RuntimeUnsupported));
         }
+        // Java prints its properties in the system's legacy code page when piped, so a
+        // Windows profile path with accents is not UTF-8. Only the ASCII keys are read.
         super::runtime::verify_properties(
-            std::str::from_utf8(&output).map_err(|_| invalid())?,
+            &String::from_utf8_lossy(&output),
             &plan.version.java,
             platform,
         )
@@ -536,19 +539,24 @@ pub(crate) async fn prepare_recorded(
     progress: Progress,
 ) -> Result<InstalledLock, CoreError> {
     let root = metadata_root(paths, id)?;
-    plan.validate()?;
+    plan.validate().or_cause(ErrorCause::GameFilesInvalid)?;
     if plan.platform != platform.os || plan.architecture != platform.arch {
         return Err(CoreError::new(ErrorCode::RuntimeUnsupported));
     }
     let downloader = Downloader::new()?;
-    download_all(paths, &downloader, &plan, cancel, progress).await?;
+    download_all(paths, &downloader, &plan, cancel, progress)
+        .await
+        .or_cause(ErrorCause::GameFilesInvalid)?;
     {
         let _timer = Timer::new(Stage::Dependencies);
-        plan.verify_dependencies(paths)?;
+        plan.verify_dependencies(paths)
+            .or_cause(ErrorCause::GameFilesInvalid)?;
     }
     {
         let _timer = Timer::new(Stage::Java);
-        verify_java(paths, &plan, platform, cancel).await?;
+        verify_java(paths, &plan, platform, cancel)
+            .await
+            .or_cause(ErrorCause::RuntimeProbeInvalid)?;
     }
     if let Some(loader) = &plan.loader {
         let _timer = Timer::new(Stage::Loader);
@@ -579,12 +587,15 @@ pub(crate) async fn prepare_recorded(
         if !verified_file(&directory, &leaf, &native.artifact)? {
             return Err(CoreError::new(ErrorCode::ArtifactMismatch));
         }
-        native_files.extend(super::natives::extract(
-            directory.open_file(leaf).map_err(map_private_error)?,
-            &native_root,
-            &native.excludes,
-            cancel,
-        )?);
+        native_files.extend(
+            super::natives::extract(
+                directory.open_file(leaf).map_err(map_private_error)?,
+                &native_root,
+                &native.excludes,
+                cancel,
+            )
+            .or_cause(ErrorCause::GameFilesInvalid)?,
+        );
     }
     drop(native_timer);
     cancel.check()?;
@@ -627,12 +638,42 @@ pub(crate) fn verify_play_under_lock(
     root: &std::path::Path,
     cancel: &Cancellation,
 ) -> Result<InstalledLock, CoreError> {
+    let started = std::time::Instant::now();
     let installed = read_installed_under_lock(id, root, cancel)?;
     let mut cache = super::verification_cache::VerificationCache::load(root, &installed)?;
     verify_manifest_inner(paths, id, root, &installed, cancel, Some(&mut cache))?;
     cancel.check()?;
     cache.save(root);
+    crate::network_log::note(
+        Level::Info,
+        &format!(
+            "check installation passed mode=cached elapsed_ms={}",
+            started.elapsed().as_millis()
+        ),
+    );
     Ok(installed)
+}
+
+/// Fixed word for what a pack-file check found.
+pub(crate) fn content_state(content: crate::modpack::gamefs::Content) -> &'static str {
+    use crate::modpack::gamefs::Content;
+    match content {
+        Content::Absent => "missing",
+        Content::Matches => "matches",
+        Content::Differs => "changed",
+        Content::Unsafe => "unsafe",
+    }
+}
+
+/// Name the first file that failed an installation check, so the session log says
+/// what blocked Play. Paths are game or cache relative and hold no account data.
+pub(crate) fn mismatch(stage: &str, file: &str) {
+    let file: String = file
+        .chars()
+        .filter(|ch| !ch.is_control())
+        .take(240)
+        .collect();
+    crate::network_log::note(Level::Warn, &format!("check {stage} mismatch file={file}"));
 }
 
 fn read_installed_under_lock(
@@ -718,7 +759,10 @@ fn verify_manifest_inner(
         if !parents.contains_key(parent) {
             cancel.check()?;
             let (directory, _) = super::download::existing_parent(paths.root(), &file.destination)?
-                .ok_or_else(|| CoreError::new(ErrorCode::ArtifactMismatch))?;
+                .ok_or_else(|| {
+                    mismatch("installation", &file.destination);
+                    CoreError::new(ErrorCode::ArtifactMismatch)
+                })?;
             parents.insert(parent, directory);
         }
     }
@@ -742,6 +786,16 @@ fn verify_manifest_inner(
         .collect::<Result<_, _>>()?,
         None => vec![None; installed.plan.artifacts.len()],
     };
+    if cache.is_some() {
+        crate::network_log::note(
+            Level::Info,
+            &format!(
+                "check installation files={} receipts={}",
+                hits.len(),
+                hits.iter().filter(|hit| **hit == Some(true)).count()
+            ),
+        );
+    }
     #[cfg(test)]
     if let Some(cache) = cache.as_deref_mut() {
         cache.reused += hits.iter().filter(|hit| **hit == Some(true)).count();
@@ -764,6 +818,7 @@ fn verify_manifest_inner(
             }
         };
         if !matches {
+            mismatch("installation", &file.destination);
             return Err(CoreError::new(ErrorCode::ArtifactMismatch));
         }
         executable(paths, file)?;
@@ -789,6 +844,7 @@ fn verify_manifest_inner(
             None => verified_file(&directory, &leaf, &artifact)?,
         };
         if !matches {
+            mismatch("native", &native.path);
             return Err(CoreError::new(ErrorCode::ArtifactMismatch));
         }
     }
@@ -830,6 +886,7 @@ fn verify_manifest_inner(
                         cache.verify_sha256(&parent, leaf, &key, &file.artifact(), &file.sha256)?
                     };
                     if !matches {
+                        mismatch("loader", &file.path);
                         return Err(CoreError::new(ErrorCode::ArtifactMismatch));
                     }
                 }

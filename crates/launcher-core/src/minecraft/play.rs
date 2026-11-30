@@ -14,6 +14,7 @@ use crate::operation::{OperationId, ProcessSessionId};
 use crate::panita_api::PanitaCredentials;
 use crate::paths::AppPaths;
 use crate::registry::{InstallationState, InstanceRegistry};
+use crate::session_log::Level;
 use crate::sessions::{AccountController, PlayAuthorization, PlaySelection};
 use crate::settings::{GlobalSettings, InstanceSettings};
 use crate::storage::PrivateStore;
@@ -237,10 +238,39 @@ pub async fn prepare_play(
     auth: Option<PanitaCredentials>,
 ) -> Result<PendingPlay, CoreError> {
     let catalog = CatalogClient::new()?.with_auth(auth);
-    prepare_with_catalog(
+    let started = std::time::Instant::now();
+    crate::network_log::note(
+        Level::Info,
+        &format!("play check started instance={instance}"),
+    );
+    let result = prepare_with_catalog(
         paths, instance, accounts, platform, process, cancel, catalog,
     )
-    .await
+    .await;
+    let elapsed = started.elapsed().as_millis();
+    match &result {
+        Ok(pending) => crate::network_log::note(
+            Level::Info,
+            &format!(
+                "play check passed instance={instance} confirmation_required={} elapsed_ms={elapsed}",
+                pending.warning_required
+            ),
+        ),
+        Err(error) => {
+            let code = serde_json::to_value(error.code())
+                .ok()
+                .and_then(|value| value.as_str().map(str::to_owned))
+                .unwrap_or_default();
+            crate::network_log::note(
+                Level::Warn,
+                &format!(
+                    "play check failed instance={instance} error={code} {} elapsed_ms={elapsed}",
+                    error.detail().describe()
+                ),
+            );
+        }
+    }
+    result
 }
 
 async fn prepare_with_catalog(
@@ -295,6 +325,10 @@ async fn prepare_with_catalog(
             }
             _ => return Err(CoreError::new(ErrorCode::UnsupportedInstance)),
         }
+        // What the loader will read, now that the installation is known complete.
+        if let Some(pack) = &installed.pack {
+            super::mod_list::log_for_play(&root, instance, pack);
+        }
         let global = GlobalSettings::load(&PrivateStore::open(&root)?)?;
         audit_cancel.check()?;
         Ok((lease, installed, global, record.settings))
@@ -311,6 +345,17 @@ async fn prepare_with_catalog(
     let current_source = detail.as_ref().ok().map(|current| current.source.clone());
     // Only a current answer says what is offered: an outage keeps the warned launch.
     let current_variants = detail.as_ref().ok().map(|current| current.variants.clone());
+    crate::network_log::note(
+        Level::Info,
+        &format!(
+            "play check catalog answer={}",
+            if current_source.is_some() {
+                "current"
+            } else {
+                "unavailable"
+            }
+        ),
+    );
     let decision = catalog_decision(&local.last_catalog, detail).and_then(|warning| {
         if let Some(current) = &current_source {
             require_current_source(&local.resolved_source, current)?;

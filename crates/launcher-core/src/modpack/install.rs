@@ -27,7 +27,7 @@ use super::{
 };
 use crate::{
     catalog::{CatalogClient, CatalogInstance, CatalogSource, Variant},
-    error::{CoreError, ErrorCode},
+    error::{CoreError, ErrorCause, ErrorCode, ResultDetail},
     minecraft::{
         Platform,
         download::{Cancellation, io, lock, try_lock},
@@ -154,7 +154,8 @@ fn rollback(game: &GameDir, created: &[Created], cancel: &Cancellation) -> Resul
     Ok(())
 }
 
-/// Every managed content file must exist with its exact bytes.
+/// Every managed content file must exist with its exact bytes. An optional file the
+/// player deleted is a choice, not damage; one that is present must still match.
 pub fn verify_files(
     game: &GameDir,
     pack: &PackState,
@@ -166,7 +167,19 @@ pub fn verify_files(
         .filter(|file| file.ownership == Ownership::Content)
     {
         cancel.check()?;
-        if game.compare(&file.path, &expected_for(file), cancel)? != Content::Matches {
+        let content = game.compare(&file.path, &expected_for(file), cancel)?;
+        if file.optional && content == Content::Absent {
+            continue;
+        }
+        if content != Content::Matches {
+            crate::minecraft::install::mismatch(
+                "pack",
+                &format!(
+                    "{} state={}",
+                    file.path,
+                    crate::minecraft::install::content_state(content)
+                ),
+            );
             return Err(CoreError::new(ErrorCode::ArtifactMismatch));
         }
     }
@@ -229,6 +242,8 @@ pub(crate) struct Item {
     url: String,
     origin: Origin,
     fallbacks: Vec<(String, Origin)>,
+    /// The pack marks this client file optional (`env.client`).
+    optional: bool,
     /// What the player fetches by hand if the CDN reports the file withdrawn.
     withdrawn: Option<PendingFile>,
 }
@@ -284,6 +299,7 @@ impl Plan {
                 url: file.url.clone().ok_or_else(invalid)?,
                 origin: file.source.clone(),
                 fallbacks: Vec::new(),
+                optional: file.env.client == Environment::Optional,
                 withdrawn: (file.source == Origin::Curseforge)
                     .then(|| PendingFile::from_manifest(file, PendingReason::Withdrawn))
                     .transpose()?,
@@ -373,6 +389,7 @@ impl Plan {
                 url,
                 origin,
                 fallbacks: sources.collect(),
+                optional: file.env.client == Environment::Optional,
                 withdrawn: None,
             });
         }
@@ -556,11 +573,15 @@ pub(crate) async fn publish_plan(request: PlanPublish<'_>) -> Result<Outcome, Co
 
     for (kind, expected) in &archives {
         let file = content::open_verified(paths, expected, cancel)?;
-        layers.push((*kind, archive::preflight(file, Limits::PACK)?));
+        layers.push((
+            *kind,
+            archive::preflight(file, Limits::PACK).or_cause(ErrorCause::ArchiveInvalid)?,
+        ));
     }
     let named = |wanted: Kind| layers.iter().find(|(kind, _)| *kind == wanted);
     if let (Some((_, first)), Some((_, second))) = (named(Kind::Defaults), named(Kind::Enforced)) {
-        config::ensure_disjoint(&first.entries, &second.entries)?;
+        config::ensure_disjoint(&first.entries, &second.entries)
+            .or_cause(ErrorCause::ArchiveInvalid)?;
     }
 
     let mut created: Vec<Created> = content_files.iter().map(|f| created_content(f)).collect();
@@ -606,6 +627,7 @@ pub(crate) async fn publish_plan(request: PlanPublish<'_>) -> Result<Outcome, Co
                 desired: file.hashes.clone(),
                 size: file.size,
                 baseline: Some(file.hashes.clone()),
+                optional: file.optional,
             })
             .collect();
         let mut consumed = history.clone();
@@ -965,9 +987,13 @@ pub async fn install_catalog(
     }
     let downloader = PackDownloader::new()?;
     let plan = match &catalog.source {
-        CatalogSource::Custom { .. } => custom_plan(&catalog, id, variant, cancel, auth).await?,
+        CatalogSource::Custom { .. } => custom_plan(&catalog, id, variant, cancel, auth)
+            .await
+            .or_cause(ErrorCause::ManifestInvalid)?,
         CatalogSource::Modrinth { .. } => {
-            mrpack_plan(paths, &downloader, &catalog, cancel, pack_progress.clone()).await?
+            mrpack_plan(paths, &downloader, &catalog, cancel, pack_progress.clone())
+                .await
+                .or_cause(ErrorCause::ManifestInvalid)?
         }
         _ => return Err(CoreError::new(ErrorCode::UnsupportedInstance)),
     };
@@ -1016,6 +1042,7 @@ pub async fn install_catalog(
             progress: pack_progress,
         })
         .await
+        .or_cause(ErrorCause::PublishedStateInvalid)
     }
     .await;
     match &result {
@@ -1077,6 +1104,7 @@ pub fn refresh_pending(
                 desired: desired.clone(),
                 size: file.size,
                 baseline: Some(desired),
+                optional: false,
             });
             changed = true;
         } else {

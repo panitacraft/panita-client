@@ -349,6 +349,7 @@ fn the_pending_list_is_part_of_the_validated_state() {
         desired: hashes.clone(),
         size: 5,
         baseline: Some(hashes),
+        optional: false,
     };
     let one = pending("mods/crazyphone.jar", b"a");
     assert!(valid(state_with(
