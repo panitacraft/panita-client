@@ -569,7 +569,10 @@ first, because the page always works on the selected one.
   of the browser's.
 - The add and edit skin dialog follows the owner's mockup (2026-11-26): a header with a green icon, the title
   and a close button; on the left a dashed upload panel ("Elegir archivo", PNG of 64×64 or 64×32) that the 3D
-  preview replaces once a file is chosen (with a "Cambiar archivo" bar); on the right the name, the arm model
+  preview replaces once a file is chosen (with a "Cambiar archivo" bar that stays above the preview so it can be
+  clicked, and the same pause/play button as the page's preview, owner request, 2026-11-29); on the right the name
+  (an empty field whose placeholder is the suggested name, "Skin de {player}", which a field left empty keeps; owner
+  request, 2026-11-29; editing starts with the saved name), the arm model
   ("Brazos") and the cape ("Capa", followed by the chosen cape's name) as a grid of square tiles without text,
   the chosen one marked with a green check. A cape's name is its tooltip and accessible name. The primary
   button "Guardar y aplicar" uses the `UserCheck` icon.

@@ -1,5 +1,5 @@
 import { useId, useRef, useState, type ChangeEvent, type ReactNode } from 'react';
-import { Ban, Check, CirclePlus, Pencil, Save, Trash2, Upload, UserCheck, X } from 'lucide-react';
+import { Ban, Check, CirclePlus, Pause, Pencil, Play, Save, Trash2, Upload, UserCheck, X } from 'lucide-react';
 import { AccountDialog } from './account-dialog';
 import { Hint } from './hint';
 import { SkinViewer3D, prefersReducedMotion } from './skin-viewer';
@@ -61,7 +61,12 @@ export function SkinDialog({ view, look, busy, error, notice, onCancel, onSave }
   const nameId = useId();
   const fileInput = useRef<HTMLInputElement>(null);
   const owned = look?.cape != null && view.capes.some(cape => cape.id === look.cape);
-  const [name, setName] = useState(look?.name ?? suggestedLookName(view));
+  // The field starts empty on a new skin and shows the suggested name as its placeholder; leaving it empty
+  // keeps that name. When editing, it starts with the saved name, which an empty field also falls back to.
+  const [typedName, setName] = useState(look?.name ?? '');
+  const [fallbackName] = useState(() => look?.name ?? suggestedLookName(view));
+  const name = typedName.trim() || fallbackName;
+  const [playing, setPlaying] = useState(!prefersReducedMotion());
   const [model, setModel] = useState<SkinModel>(look?.model ?? 'classic');
   const [cape, setCape] = useState<string | null>(owned ? look?.cape ?? null : null);
   const [file, setFile] = useState<{ name: string; dataUrl: string; base64: string } | null>(null);
@@ -88,7 +93,7 @@ export function SkinDialog({ view, look, busy, error, notice, onCancel, onSave }
     }
   }
 
-  const submit = (apply: boolean) => { if (ready) onSave({ name: name.trim(), model, cape, png: file?.base64 ?? null }, apply); };
+  const submit = (apply: boolean) => { if (ready) onSave({ name, model, cape, png: file?.base64 ?? null }, apply); };
   // Adding starts with a dashed upload panel; once there is a file (or when editing) the 3D preview takes its place.
   const dropzone = adding && !file;
   const capeName = view.capes.find(item => item.id === cape)?.alias;
@@ -106,8 +111,15 @@ export function SkinDialog({ view, look, busy, error, notice, onCancel, onSave }
             {fileError ? <p role="alert" className="skin-problem">{fileError}</p> : <p>PNG de 64×64 o 64×32 píxeles.</p>}
             <Button type="button" variant="outline" disabled={busy} onClick={() => fileInput.current?.click()}>Elegir archivo</Button>
           </div> : <div className="skin-dialog-preview">
-            <SkinViewer3D skin={skinUrl} model={model} cape={capeImage.url} playing={!prefersReducedMotion()} label="Vista previa de la skin"
+            <SkinViewer3D skin={skinUrl} model={model} cape={capeImage.url} playing={playing} label="Vista previa de la skin"
               fallback={<SkinThumbnail texture={look?.texture ?? null} model={model} label="Vista previa" />} />
+            <div className="skins-tools">
+              <Hint text={playing ? 'Pausar la animación' : 'Reanudar la animación'}>
+                <Button type="button" variant="secondary" size="icon" aria-pressed={!playing} aria-label={playing ? 'Pausar animación' : 'Reanudar animación'} onClick={() => setPlaying(value => !value)}>
+                  {playing ? <Pause aria-hidden="true" /> : <Play aria-hidden="true" />}
+                </Button>
+              </Hint>
+            </div>
             <div className="skin-dialog-file">
               <span className="skin-file-name">{file ? file.name : 'Se conserva la imagen actual'}</span>
               <Button type="button" variant="secondary" size="sm" disabled={busy} onClick={() => fileInput.current?.click()}>Cambiar archivo</Button>
@@ -117,7 +129,7 @@ export function SkinDialog({ view, look, busy, error, notice, onCancel, onSave }
         </div>
         <div className="skin-dialog-fields">
           <label htmlFor={nameId}>Nombre</label>
-          <input id={nameId} value={name} maxLength={MAX_LOOK_NAME} autoComplete="off" autoFocus onChange={event => setName(event.target.value)} aria-invalid={!!nameProblem} />
+          <input id={nameId} value={typedName} placeholder={fallbackName} maxLength={MAX_LOOK_NAME} autoComplete="off" autoFocus onChange={event => setName(event.target.value)} aria-invalid={!!nameProblem} />
           {nameProblem && <p role="alert" className="skin-hint skin-problem">{nameProblem}</p>}
 
           <p className="skin-field-label">Brazos</p>
